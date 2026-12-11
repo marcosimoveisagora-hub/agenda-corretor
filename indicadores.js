@@ -26,7 +26,14 @@
     '.ind .chip2{background:var(--teal);color:#fff;border-radius:10px;padding:7px 10px}' +
     '.ind .l{font-size:11px;color:var(--mint)}.ind .v{font-size:17px;font-weight:700;line-height:1.25}' +
     '.ind .d{font-size:11px;color:var(--mint)}.ind .up{color:#7EDCC5}.ind .dn{color:#FF9B9B}' +
-    '.ind .src{font-size:11px;color:var(--muted);margin-top:6px}';
+    '.ind .src{font-size:11px;color:var(--muted);margin-top:6px}' +
+    '.ind .chip2.click{cursor:pointer}.ind .chip2.click:hover,.ind .chip2.click:focus{outline:2px solid var(--mint);outline-offset:1px}' +
+    '.ind .more{font-size:11px;color:#fff;text-decoration:underline;margin-top:2px}' +
+    '.inccTab{width:100%;border-collapse:collapse;margin-top:10px;font-size:15px}' +
+    '.inccTab td{padding:6px 4px;border-bottom:1px solid var(--line)}.inccTab td:last-child{text-align:right;font-weight:600}' +
+    '.inccTab tr.cur td{background:var(--tint);font-weight:700}' +
+    '.inccAcc{margin-top:12px;background:var(--teal);color:#fff;border-radius:10px;padding:10px 12px;display:flex;justify-content:space-between;font-weight:700}' +
+    '#inccMsg{font-size:13px;color:var(--muted);margin-top:8px}#inccTxt{width:100%;min-height:150px;margin-top:8px;display:none}';
   document.head.appendChild(css);
   var box = document.createElement('section');
   box.className = 'ind';
@@ -36,9 +43,17 @@
 
   var failed = false;
   var NOLOAD = function () { return failed ? 'indisponível agora' : 'buscando…'; };
-  function chip(label, value, detail, cls, tip) {
-    return '<div class="chip2" title="' + (tip || '') + '"><div class="l">' + label + '</div><div class="v">' + value +
-      '</div><div class="d ' + (cls || '') + '">' + (detail || '') + '</div></div>';
+  function chip(label, value, detail, cls, tip, extra, more) {
+    return '<div class="chip2' + (extra ? ' click' : '') + '" title="' + (tip || '') + '"' + (extra || '') + '><div class="l">' + label + '</div><div class="v">' + value +
+      '</div><div class="d ' + (cls || '') + '">' + (detail || '') + '</div>' + (more ? '<div class="more">' + more + '</div>' : '') + '</div>';
+  }
+  // INCC: lista dos 12 meses (mês vigente + 11 anteriores) para o "passar o mouse"
+  function inccTip(it) {
+    if (!it || !it.months || !it.months.length) return 'Toque para ver os últimos 12 meses.';
+    var t = 'INCC-M · últimos 12 meses\n';
+    it.months.forEach(function (m) { t += m.m + ': ' + nf(m.v, 2) + '%\n'; });
+    if (it.acc12 != null) t += 'Acumulado 12 meses: ' + nf(it.acc12, 2) + '%\n';
+    return t + '(clique para abrir e copiar)';
   }
   function render() {
     var h = '';
@@ -54,7 +69,9 @@
     var v = data.values || {};
     SERIES.forEach(function (s) {
       var it = v[s.key];
-      if (!it) { h += chip(s.label, '—', NOLOAD(), '', s.hint); return; }
+      var isIncc = s.key === 'incc', ex = isIncc ? ' data-k="incc" role="button" tabindex="0"' : '';
+      if (!it) { h += chip(s.label, '—', NOLOAD(), '', isIncc ? 'Toque para ver os últimos 12 meses.' : s.hint, ex); return; }
+      if (isIncc) { h += chip(s.label, nf(it.value, 2) + '%', it.month + (it.acc12 == null ? '' : ' · 12m ' + nf(it.acc12, 1) + '%'), '', inccTip(it), ex, 'ver 12 meses ›'); return; }
       if (s.kind === 'rate') h += chip(s.label, nf(it.value, 2) + '% a.a.', 'desde ' + it.since, '', s.hint);
       else if (s.kind === 'm12') h += chip(s.label, nf(it.value, 2) + '%', it.month + (it.acc12 == null ? '' : ' · 12m ' + nf(it.acc12, 1) + '%'), '', s.hint);
       else h += chip(s.label, nf(it.value, 2) + '%', it.month, '', s.hint);
@@ -85,7 +102,8 @@
         if (rows.length > 12) rows = rows.slice(rows.length - 12);
         var l = rows[rows.length - 1], acc = null;
         if (s.kind === 'm12' && rows.length >= 12) { var f = 1; rows.forEach(function (r) { f *= 1 + r.v / 100; }); acc = (f - 1) * 100; }
-        item = { value: l.v, month: MES[l.d.getMonth()] + '/' + String(l.d.getFullYear()).slice(2), acc12: acc };
+        var lab = function (d) { return MES[d.getMonth()] + '/' + String(d.getFullYear()).slice(2); };
+        item = { value: l.v, month: lab(l.d), acc12: acc, months: rows.map(function (r) { return { m: lab(r.d), v: r.v }; }) };
       }
       item.on = new Date().toISOString().slice(0, 10);
       data.values = data.values || {}; data.values[s.key] = item; save(); render();
@@ -111,9 +129,71 @@
   var quiet = function () { failed = true; render(); };
   function refreshSeries() {
     var v = data.values || {}, day = new Date().toISOString().slice(0, 10);
-    SERIES.forEach(function (s) { if (!v[s.key] || v[s.key].on !== day) loadSeries(s).catch(quiet); });
+    SERIES.forEach(function (s) { if (!v[s.key] || v[s.key].on !== day || (s.kind !== 'rate' && !v[s.key].months)) loadSeries(s).catch(quiet); });
   }
   function refreshQuotes() { loadUsd().catch(quiet); loadIbov().catch(quiet); }
+
+  // ---------- janela do INCC: últimos 12 meses ----------
+  var win = document.createElement('div');
+  win.className = 'modal'; win.id = 'inccModal';
+  win.setAttribute('role', 'dialog'); win.setAttribute('aria-modal', 'true'); win.setAttribute('aria-label', 'INCC-M, últimos 12 meses');
+  win.innerHTML = '<div class="sheet"><h2>INCC-M · últimos 12 meses</h2>' +
+    '<div class="hint">Custo da construção (FGV), usado para corrigir imóveis na planta. Mês vigente e os 11 anteriores.</div>' +
+    '<div id="inccBody"></div><div id="inccMsg"></div><textarea id="inccTxt" readonly aria-label="Texto para o cliente"></textarea>' +
+    '<div class="btns"><button id="inccRetry" style="display:none">Tentar de novo</button><button class="primary" id="inccCopy">Copiar para o cliente</button><button id="inccClose">Fechar</button></div></div>';
+  document.body.appendChild(win);
+  var $i = function (id) { return document.getElementById(id); };
+  function inccText(it) {
+    var t = 'INCC-M (FGV), últimos 12 meses:\n\n';
+    it.months.forEach(function (m) { t += m.m + ': ' + nf(m.v, 2) + '%\n'; });
+    if (it.acc12 != null) t += '\nAcumulado em 12 meses: ' + nf(it.acc12, 2) + '%\n';
+    return t + '\nFonte: FGV, via Banco Central do Brasil.';
+  }
+  function fillIncc() {
+    var it = (data.values || {}).incc, ok = !!(it && it.months && it.months.length);
+    $i('inccTxt').style.display = 'none'; $i('inccMsg').textContent = '';
+    $i('inccCopy').style.display = ok ? '' : 'none';
+    $i('inccRetry').style.display = ok ? 'none' : '';
+    if (!ok) {
+      $i('inccBody').innerHTML = '';
+      $i('inccMsg').textContent = failed ? 'Não consegui buscar o INCC no Banco Central agora. Confira a internet e toque em Tentar de novo.' : 'Buscando o INCC no Banco Central…';
+      return;
+    }
+    var h = '<table class="inccTab">', n = it.months.length;
+    for (var i = n - 1; i >= 0; i--) {
+      var m = it.months[i];
+      h += '<tr' + (i === n - 1 ? ' class="cur"' : '') + '><td>' + m.m + (i === n - 1 ? ' (vigente)' : '') + '</td><td>' + nf(m.v, 2) + '%</td></tr>';
+    }
+    h += '</table>';
+    h += it.acc12 != null ? '<div class="inccAcc"><span>Acumulado 12 meses</span><span>' + nf(it.acc12, 2) + '%</span></div>'
+      : '<div class="hint">O Banco Central ainda não tem 12 meses completos, então o acumulado não foi calculado.</div>';
+    $i('inccBody').innerHTML = h;
+    $i('inccMsg').textContent = 'Fonte: FGV, via Banco Central (série 7456). Atualizado em ' + (it.on || '').split('-').reverse().join('/') + '.';
+  }
+  function openIncc() { fillIncc(); win.classList.add('open'); $i('inccClose').focus(); }
+  function closeIncc() { win.classList.remove('open'); }
+  $i('inccClose').onclick = closeIncc;
+  win.addEventListener('click', function (e) { if (e.target === win) closeIncc(); });
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && win.classList.contains('open')) closeIncc(); });
+  $i('inccRetry').onclick = function () {
+    failed = false; fillIncc();
+    loadSeries(SERIES[1]).then(fillIncc).catch(function () { failed = true; render(); fillIncc(); });
+  };
+  $i('inccCopy').onclick = function () {
+    var it = (data.values || {}).incc; if (!it || !it.months) return;
+    var txt = inccText(it), btn = $i('inccCopy');
+    var done = function () { btn.textContent = 'Copiado ✓'; $i('inccMsg').textContent = 'Texto copiado. É só colar no WhatsApp do cliente.'; setTimeout(function () { btn.textContent = 'Copiar para o cliente'; }, 2500); };
+    var manual = function () { var ta = $i('inccTxt'); ta.value = txt; ta.style.display = 'block'; ta.focus(); ta.select(); $i('inccMsg').textContent = 'Não consegui copiar sozinho neste aparelho. O texto está abaixo: selecione e copie.'; };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt).then(done, manual);
+      else manual();
+    } catch (e) { manual(); }
+  };
+  var chipsEl = document.getElementById('indChips');
+  chipsEl.addEventListener('click', function (e) { if (e.target.closest && e.target.closest('[data-k="incc"]')) openIncc(); });
+  chipsEl.addEventListener('keydown', function (e) { if ((e.key === 'Enter' || e.key === ' ') && e.target.closest && e.target.closest('[data-k="incc"]')) { e.preventDefault(); openIncc(); } });
+  var _render = render;
+  render = function () { _render(); if (win.classList.contains('open')) fillIncc(); };
 
   render(); refreshSeries(); refreshQuotes();
   setInterval(function () { if (!document.hidden) refreshQuotes(); }, 5 * 60000);
